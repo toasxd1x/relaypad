@@ -1,418 +1,286 @@
-'use client';
+"use client";
 
-import { useEffect, useState, type ReactNode } from 'react';
-import { Radio, Wallet, Zap, Upload, Rocket, Globe, Send, ExternalLink, CheckCircle2 } from 'lucide-react';
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import dynamic from "next/dynamic";
+import { createClient } from "@supabase/supabase-js";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { launchToken, type LaunchResult } from "../utils/launchToken";
 
-const usd = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
+const WalletMultiButton = dynamic(
+  async () => (await import("@solana/wallet-adapter-react-ui")).WalletMultiButton,
+  { ssr: false },
+);
 
-const NAV = [
-  ['Alpha Feed', 'feed'],
-  ['Smart Wallets', 'wallets'],
-  ['Launch on RelayPad', 'launch'],
-  ['Payout Ledger', 'ledger'],
-  ['Treasury', 'treasury'],
-];
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const supabase = url && key ? createClient(url, key) : null;
 
-// Demo data: replace with your indexer / API responses.
-const SIGNALS = [
-  { ticker: 'PIXL', name: 'Pixel Llama', age: '2m', mcap: 18400, entries: 2, rates: [78, 71] },
-  { ticker: 'ORBT', name: 'Orbit Otter', age: '4m', mcap: 42100, entries: 3, rates: [82, 69, 74] },
-  { ticker: 'MOCHI', name: 'Mochi Mode', age: '6m', mcap: 12900, entries: 2, rates: [66, 80] },
-  { ticker: 'VOLT', name: 'Volt Toad', age: '9m', mcap: 27600, entries: 1, rates: [73] },
-  { ticker: 'KELP', name: 'Kelp Cat', age: '11m', mcap: 9800, entries: 1, rates: [64] },
-];
+type Num = number | string | null;
+interface Signal { mint: string; ticker: string; name: string; entries: number; win_rates: Num[] | null; entry_mcap_usd: Num; status: string; created_at: string }
+interface Wallet { address: string; win_rate: Num; trades: number; pnl_sol: Num }
+interface SolPayout { id: number; signature: string; wallet: string; sol: Num; usd_value: Num; created_at: string }
+interface Airdrop { id: number; signature: string; wallet: string; token: string; amount: Num; usd_value: Num; created_at: string }
+interface Dashboard { signals: Signal[]; wallets: Wallet[]; solPayouts: SolPayout[]; airdrops: Airdrop[] }
 
-const WALLETS = [
-  { addr: '7xKq…9fPa', rate: 82, trades: 214, pnl: '+1,284 SOL' },
-  { addr: 'Bn3T…w2Lc', rate: 80, trades: 167, pnl: '+941 SOL' },
-  { addr: 'F9mZ…4kRe', rate: 78, trades: 302, pnl: '+876 SOL' },
-  { addr: 'Qd8V…h7Ns', rate: 74, trades: 121, pnl: '+512 SOL' },
-  { addr: '3pLx…Ty6M', rate: 71, trades: 189, pnl: '+430 SOL' },
-];
+const EMPTY: Dashboard = { signals: [], wallets: [], solPayouts: [], airdrops: [] };
 
-const SOL_LOG = [
-  ['Dec 29, 14:00', '42.8 SOL', '3,912 holders', '5Hd2…qP1x'],
-  ['Dec 29, 08:00', '37.1 SOL', '3,870 holders', '9aWm…Lk3v'],
-  ['Dec 28, 20:00', '51.4 SOL', '3,801 holders', '2RtY…mN8c'],
-  ['Dec 28, 14:00', '29.6 SOL', '3,744 holders', 'Ce7B…x4Ju'],
-];
-
-const DROP_LOG = [
-  ['Dec 29, 13:42', '1.2M ORBT', '25 wallets tracked', '8kPf…2sDa'],
-  ['Dec 29, 09:15', '860K FERN', '23 wallets tracked', 'Hq4n…Vb9e'],
-  ['Dec 28, 22:07', '2.4M DUNE', '25 wallets tracked', 'Mz6c…T1ro'],
-  ['Dec 28, 16:30', '540K NOVA', '24 wallets tracked', '4yGu…Wd5h'],
-];
-
-const SPLIT = [
-  { label: 'Team', pct: 15, bar: 'bg-zinc-500', text: 'text-zinc-300' },
-  { label: 'Liquid SOL blue-chips', pct: 35, bar: 'bg-emerald-400', text: 'text-emerald-400' },
-  { label: 'Smart-Money airdrops', pct: 50, bar: 'bg-cyan-400', text: 'text-cyan-400' },
-];
-
-// Simulation: the order in which wallets "enter" coins (row indexes).
-const SEQ = [0, 3, 2, 4, 3, 4];
-const EXTRA = [76, 70];
-const AVATARS = ['from-emerald-400 to-cyan-500', 'from-fuchsia-500 to-orange-400', 'from-amber-300 to-rose-500', 'from-sky-400 to-indigo-500', 'from-lime-300 to-emerald-600'];
-
-const CSS = `
-@keyframes tape { to { transform: translateX(-50%); } }
-@keyframes pop { from { transform: translateY(16px); opacity: 0; } }
-@keyframes flash { from { background: rgba(52, 211, 153, .35); } }
-.tape { animation: tape 30s linear infinite; }
-.tape:hover { animation-play-state: paused; }
-.pop { animation: pop .35s ease-out; }
-.flash { animation: flash 1.6s ease-out; }
-@media (prefers-reduced-motion: reduce) { .tape, .pop, .flash { animation: none; } }
-`;
-
-const input =
-  'w-full rounded-md border border-zinc-800 bg-black px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-400 focus:outline-none';
-
-function Panel({ id, title, aside, children }: { id: string; title: string; aside?: ReactNode; children: ReactNode }) {
-  return (
-    <section id={id} className="scroll-mt-32 rounded-lg border border-zinc-800 bg-zinc-950 lg:scroll-mt-20">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
-        <h2 className="font-semibold text-zinc-100">{title}</h2>
-        {aside && <span className="text-xs text-zinc-500">{aside}</span>}
-      </header>
-      {children}
-    </section>
-  );
+// Supabase caps each response, so page through every row to keep sums complete.
+async function fetchAll<T>(table: string, orderBy: string, tiebreak: string): Promise<T[]> {
+  const rows: T[] = [];
+  for (;;) {
+    const { data, error } = await supabase!
+      .from(table).select("*")
+      .order(orderBy, { ascending: false }).order(tiebreak)
+      .range(rows.length, rows.length + 999);
+    if (error) throw error;
+    if (!data.length) return rows;
+    rows.push(...(data as T[]));
+  }
 }
 
-function Table({ head, children }: { head: string[]; children: ReactNode }) {
+const sum = <T,>(rows: T[], pick: (row: T) => Num) => rows.reduce((t, r) => t + Number(pick(r) ?? 0), 0);
+const when = (iso: string) => new Date(iso).toLocaleString();
+const age = (iso: string) => {
+  const m = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000));
+  return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+};
+const account = (a: string) => <a href={`https://solscan.io/account/${a}`} target="_blank" rel="noreferrer">{short(a)}</a>;
+
+const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+const num = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 3 });
+const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+const tx = (s: string) => <a href={`https://solscan.io/tx/${s}`} target="_blank" rel="noreferrer">{short(s)}</a>;
+
+const LINKS = ["Alpha Feed", "Smart Wallets", "Launch", "Payout Ledger", "Treasury"];
+const slug = (s: string) => s.toLowerCase().replace(/ /g, "-");
+const PRESETS = [0, 0.1, 0.5, 1, 2, 5];
+
+function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full whitespace-nowrap text-left text-sm">
-        <thead className="text-xs text-zinc-500">
-          <tr>{head.map((h) => <th key={h} className="px-4 py-2 font-normal">{h}</th>)}</tr>
-        </thead>
-        <tbody className="divide-y divide-zinc-900 font-mono">{children}</tbody>
+    <div className="scroll">
+      <table>
+        <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+        <tbody>
+          {rows.length === 0 && <tr><td colSpan={head.length} className="muted">{empty}</td></tr>}
+          {rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}
+        </tbody>
       </table>
     </div>
   );
 }
 
 export default function Page() {
-  const [tab, setTab] = useState('feed');
-  const [connected, setConnected] = useState(false);
-  const [fees, setFees] = useState(1482600);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [notice, setNotice] = useState('');
+  const { connection } = useConnection();
+  const { publicKey, signTransaction } = useWallet();
+  const [data, setData] = useState<Dashboard>(EMPTY);
+  const [dataError, setDataError] = useState("");
+  const [devBuy, setDevBuy] = useState(0);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<LaunchResult | null>(null);
 
   useEffect(() => {
-    const t = setInterval(() => setFees((f) => f + 140), 3000);
-    return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
-
-  const [presets, setPresets] = useState(['0.1', '0.5', '1', '2', '5']);
-  const [picked, setPicked] = useState(-1); // -1 means no first buy
-  const [editing, setEditing] = useState(false);
-  const firstBuy = picked < 0 ? 0 : Number(presets[picked]) || 0;
-
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('relaypad-presets') || 'null');
-      if (Array.isArray(saved) && saved.length === 5) setPresets(saved.map(String));
-    } catch {}
-  }, []);
-
-  const toggleEditing = () => {
-    if (editing) {
-      const clean = presets.map((v) => (Number(v) > 0 ? String(Number(v)) : '0.1'));
-      setPresets(clean);
-      try {
-        localStorage.setItem('relaypad-presets', JSON.stringify(clean));
-      } catch {}
+    if (!supabase) {
+      setDataError("Live data is not configured.");
+      return;
     }
-    setEditing(!editing);
-  };
-  const [tweet, setTweet] = useState('');
-  const [reply, setReply] = useState('');
-  const tweetId = tweet.trim().match(/^(?:https?:\/\/)?(?:www\.|mobile\.)?(?:x|twitter)\.com\/\w+\/status\/(\d+)(?:[/?#]|$)/i)?.[1];
-  const replyUrl = `https://x.com/intent/tweet?in_reply_to=${tweetId}&text=${encodeURIComponent(reply)}`;
-
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 3500);
-    return () => clearInterval(t);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      try {
+        const [signals, wallets, solPayouts, airdrops] = await Promise.all([
+          supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(50)
+            .then(({ data, error }) => { if (error) throw error; return data as Signal[]; }),
+          fetchAll<Wallet>("tracked_wallets", "pnl_sol", "address"),
+          fetchAll<SolPayout>("sol_distributions", "created_at", "id"),
+          fetchAll<Airdrop>("token_airdrops", "created_at", "id"),
+        ]);
+        if (stopped) return;
+        setData({ signals, wallets, solPayouts, airdrops });
+        setDataError("");
+      } catch (e) {
+        console.error(e);
+        if (!stopped) setDataError("Live data is unavailable. Figures may be out of date.");
+      }
+      if (!stopped) timer = setTimeout(load, 15000);
+    };
+    load();
+    return () => { stopped = true; clearTimeout(timer); };
   }, []);
 
-  const step = tick % (SEQ.length + 2);
-  const done = SEQ.slice(0, step);
-  const hit = step > 0 && step <= SEQ.length ? SEQ[step - 1] : -1;
-  const signals = SIGNALS.map((c, i) => {
-    const added = done.filter((x) => x === i).length;
-    return {
-      ...c,
-      entries: c.entries + added,
-      rates: [...c.rates, ...EXTRA.slice(0, added)],
-      mcap: c.mcap * (1 + added * 0.12),
-    };
-  });
-  const bought = hit >= 0 && signals[hit].entries === 3 ? signals[hit] : null;
-  const tape = signals.map((c) => `$${c.ticker} ${c.entries}/3 wallets at ${usd(c.mcap)}`);
+  async function onLaunch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!publicKey || !signTransaction) return;
+    const form = new FormData(event.currentTarget);
+    const text = (k: string) => String(form.get(k) ?? "").trim();
+    const image = form.get("image") as File;
+    setError("");
+    setResult(null);
+    if (image.size > 4 * 1024 * 1024) return setError("Choose an image under 4 MB.");
+    setBusy(true);
+    try {
+      setResult(await launchToken({
+        connection, publicKey, signTransaction, onStatus: setStatus,
+        input: { name: text("name"), symbol: text("symbol"), description: text("description"), twitter: text("twitter"), image, devBuySol: devBuy },
+      }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Launch failed");
+    } finally {
+      setBusy(false);
+      setStatus("");
+    }
+  }
 
-  const paid = fees * 0.85;
+  const blueChipUsd = sum(data.solPayouts, (p) => p.usd_value);
+  const airdropUsd = sum(data.airdrops, (a) => a.usd_value);
+  const paidSol = sum(data.solPayouts, (p) => p.sol);
+  const ticker = data.signals.length
+    ? data.signals.map((s) => `$${s.ticker} ${s.entries}/3 smart wallets`)
+    : ["Waiting for live signals", "Auto-buy threshold: 3/3 wallets", "Treasury split: 15% team, 35% blue-chips, 50% airdrops"];
 
   return (
-    <div className="min-h-screen bg-black text-zinc-300 antialiased">
+    <div className="rp">
       <style>{CSS}</style>
-      <div className="overflow-hidden border-b border-zinc-800 bg-zinc-950 py-1.5 font-mono text-xs">
-        <div className="tape flex w-max">
-          {[...tape, ...tape].map((t, i) => (
-            <span key={i} className={`px-6 ${i % 2 ? 'text-cyan-300' : 'text-emerald-300'}`}>{t}</span>
-          ))}
-        </div>
+      <div className="ticker" aria-hidden="true">
+        <div>{[0, 1].map((n) => <span key={n}>{ticker.map((t) => <b key={t}>{t}</b>)}</span>)}</div>
       </div>
-      {bought && (
-        <div key={tick} role="status" className="pop fixed bottom-4 right-4 z-20 flex items-center gap-3 rounded-lg border border-emerald-400 bg-black px-4 py-3 shadow-lg shadow-emerald-500/30">
-          <Zap className="h-5 w-5 text-emerald-400" />
-          <p className="text-sm text-white">Demo auto-buy triggered: <b>${bought.ticker}</b><span className="block text-xs text-zinc-400">3 of 3 smart wallets entered</span></p>
-        </div>
-      )}
-      <nav className="sticky top-0 z-10 border-b border-zinc-800 bg-black/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-          <a href="#" className="flex items-center gap-2 font-mono text-lg font-bold text-white">
-            <Zap className="h-5 w-5 text-emerald-400" /> RelayPad
-          </a>
-          <div className="order-last flex w-full gap-1 overflow-x-auto text-sm lg:order-none lg:w-auto">
-            {NAV.map(([label, id]) => (
-              <button key={id} type="button" onClick={() => setTab(id)} aria-current={tab === id ? 'page' : undefined} className={`whitespace-nowrap rounded px-3 py-1.5 ${tab === id ? 'bg-emerald-400/15 text-emerald-300' : 'text-zinc-400 hover:bg-zinc-900 hover:text-cyan-300'}`}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <button onClick={() => setConnected(!connected)} className="ml-auto flex items-center gap-2 rounded-md border border-emerald-400/50 px-3 py-1.5 text-sm text-emerald-300 hover:bg-emerald-400/10">
-            <Wallet className="h-4 w-4" /> {connected ? 'Demo…W4ll' : 'Connect Wallet'}
-          </button>
-        </div>
+      <nav>
+        <a href="#top" className="logo"><i />RelayPad <em>$RELAY</em></a>
+        <ul>{LINKS.map((l) => <li key={l}><a href={`#${slug(l)}`}>{l}</a></li>)}</ul>
+        <WalletMultiButton>{publicKey ? undefined : "Connect Wallet"}</WalletMultiButton>
       </nav>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6">
-        <div hidden={tab !== 'feed'} className="space-y-6">
-        <div className="rounded-lg border border-emerald-400/30 bg-gradient-to-br from-emerald-500/15 via-zinc-950 to-cyan-500/15 shadow-2xl shadow-emerald-500/10">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5">
-            <p className="flex items-center gap-2 font-mono text-sm text-cyan-300">
-              <Radio className="h-4 w-4 motion-safe:animate-pulse" /> Scanning Smart Wallets...
-            </p>
-            <span className="rounded border border-amber-400/40 px-2 py-0.5 text-xs text-amber-300">Demo data</span>
-          </div>
-          <div className="px-5 py-5">
-            <h1 className="text-sm text-zinc-400">Total Paid Out ($)</h1>
-            <p className="font-mono text-5xl font-bold tabular-nums text-emerald-400 drop-shadow-[0_0_24px_rgba(52,211,153,0.5)] sm:text-7xl">{usd(paid)}</p>
-          </div>
-          <dl className="grid border-t border-zinc-800 sm:grid-cols-3 sm:divide-x sm:divide-zinc-800">
-            {[
-              ['35% SOL Blue-Chip Distributed', usd(fees * 0.35), 'text-emerald-300'],
-              ['50% Smart-Money Airdrops', usd(fees * 0.5), 'text-cyan-300'],
-              ['Tracked Pro Wallets', '25 Active', 'text-white'],
-            ].map(([k, v, c]) => (
-              <div key={k} className="px-5 py-4">
-                <dt className="text-xs text-zinc-500">{k}</dt>
-                <dd className={`mt-1 font-mono text-2xl tabular-nums ${c}`}>{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-
-        <Panel id="feed" title="Live Smart-Money Signal Feed" aside="Auto-buy triggers at 3 smart wallets">
-          <Table head={['Pump.fun coin', 'Signals', 'Wallet win rates', 'Entry market cap', 'Auto-buy status']}>
-            {signals.map((s, i) => (
-              <tr key={`${s.ticker}-${s.entries}`} className={`${i === hit ? 'flash' : ''} ${s.entries === 2 ? 'bg-cyan-400/5' : ''}`}>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-3">
-                    <span className={`flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br font-bold text-black ${AVATARS[i]}`}>{s.ticker[0]}</span>
-                    <span>
-                      <span className="font-bold text-white">${s.ticker}</span>
-                      <span className="block font-sans text-xs text-zinc-500">{s.name}, {s.age} old</span>
-                    </span>
-                  </div>
-                </td>
-                <td className="px-4 py-3">
-                  <div className="mb-1 flex gap-1" aria-hidden>
-                    {[0, 1, 2].map((i) => (
-                      <span key={i} className={`h-2 w-7 rounded-sm ${i < s.entries ? 'bg-emerald-400' : 'bg-zinc-800'}`} />
-                    ))}
-                  </div>
-                  <span className="text-xs text-zinc-400">{s.entries}/3 Smart Wallets Entered</span>
-                </td>
-                <td className="px-4 py-3 text-emerald-300">{s.rates.map((r) => r + '%').join('  ')}</td>
-                <td className="px-4 py-3">{usd(s.mcap)}</td>
-                <td className="px-4 py-3">
-                  {s.entries === 3 ? (
-                    <span className="flex items-center gap-1 text-emerald-400"><CheckCircle2 className="h-4 w-4" /> Auto-bought</span>
-                  ) : s.entries === 2 ? (
-                    <span className="text-cyan-300">1 Signal Away from Auto-Buy</span>
-                  ) : (
-                    <span className="text-zinc-500">Watching</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </Table>
-        </Panel>
-
-        </div>
-
-        <div hidden={tab !== 'wallets'}>
-          <Panel id="wallets" title="Smart Wallets" aside="Top 5 of 25, last 30 days">
-            <Table head={['Wallet', 'Win rate', 'Trades', 'Realized PnL']}>
-              {WALLETS.map((w) => (
-                <tr key={w.addr}>
-                  <td className="px-4 py-3 text-cyan-300">{w.addr}</td>
-                  <td className="px-4 py-3">{w.rate}%</td>
-                  <td className="px-4 py-3">{w.trades}</td>
-                  <td className="px-4 py-3 text-emerald-400">{w.pnl}</td>
-                </tr>
-              ))}
-            </Table>
-          </Panel>
-
-        </div>
-
-        <div hidden={tab !== 'launch'} className="mx-auto max-w-2xl">
-          <Panel id="launch" title="Launch on RelayPad">
-            <form
-              className="grid gap-3 p-4 sm:grid-cols-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setConnected(true);
-                setNotice(`Demo only: first buy of ${firstBuy} SOL selected. No token was created and no SOL was spent.`);
-              }}
-            >
-              <label className="flex cursor-pointer items-center gap-3 rounded-md border border-dashed border-zinc-700 p-3 hover:border-cyan-400 sm:col-span-2">
-                <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-md bg-zinc-900">
-                  {preview ? <img src={preview} alt="Token preview" className="h-full w-full object-cover" /> : <Upload className="h-5 w-5 text-zinc-500" />}
-                </span>
-                <span className="text-sm text-zinc-400">Upload token image (PNG, JPG or GIF)</span>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/gif"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) setPreview(URL.createObjectURL(f));
-                  }}
-                />
-              </label>
-              <input required aria-label="Name" placeholder="Name" maxLength={32} className={input} />
-              <input required aria-label="Ticker" placeholder="Ticker" maxLength={10} className={`${input} uppercase`} />
-              <div className="space-y-2 sm:col-span-2">
-                <input aria-label="Tweet link" placeholder="Paste a tweet link (x.com/user/status/...)" value={tweet} onChange={(e) => setTweet(e.target.value)} className={input} />
-                {tweet && !tweetId && <p className="text-xs text-amber-300">That isn’t a tweet link. Copy the link from the post’s share menu.</p>}
-                {tweetId && (
-                  <div className="space-y-2 rounded-md border border-cyan-400/30 bg-cyan-400/5 p-3">
-                    <a href={`https://x.com/i/status/${tweetId}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-cyan-300">
-                      View the linked tweet <ExternalLink className="h-3 w-3" />
-                    </a>
-                    <textarea aria-label="Your reply" placeholder="Write your reply" rows={3} maxLength={280} value={reply} onChange={(e) => setReply(e.target.value)} className={input} />
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-zinc-500">{reply.length}/280</span>
-                      {reply.trim() && (
-                        <a href={replyUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-md bg-cyan-400 px-3 py-1.5 text-sm font-semibold text-black hover:bg-cyan-300">
-                          <Send className="h-4 w-4" /> Reply on X
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-              {([[Globe, 'Website'], [Send, 'Telegram']] as const).map(([Icon, label]) => (
-                <div key={label} className="relative">
-                  <Icon className="absolute left-3 top-2.5 h-4 w-4 text-zinc-600" />
-                  <input aria-label={label} placeholder={label} className={`${input} pl-9`} />
-                </div>
-              ))}
-              <fieldset className="sm:col-span-2">
-                <legend className="mb-2 text-sm text-zinc-400">First buy (SOL)</legend>
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-                  {['None', ...presets].map((value, i) =>
-                    editing && i > 0 ? (
-                      <input
-                        key={i}
-                        type="number"
-                        min="0"
-                        step="any"
-                        aria-label={`Preset ${i} in SOL`}
-                        value={value}
-                        onChange={(e) => setPresets(presets.map((p, j) => (j === i - 1 ? e.target.value : p)))}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            toggleEditing();
-                          }
-                        }}
-                        className="w-full rounded-md border border-cyan-400/60 bg-black py-2 text-center font-mono text-sm text-cyan-300"
-                      />
-                    ) : (
-                      <label key={i} className="cursor-pointer">
-                        <input type="radio" name="firstBuy" checked={picked === i - 1} onChange={() => setPicked(i - 1)} className="peer sr-only" />
-                        <span className="block rounded-md border border-zinc-800 bg-black py-2 text-center font-mono text-sm hover:border-cyan-400 peer-checked:border-emerald-400 peer-checked:bg-emerald-400/15 peer-checked:text-emerald-300 peer-focus-visible:ring-2 peer-focus-visible:ring-cyan-400">
-                          {value}
-                        </span>
-                      </label>
-                    ),
-                  )}
-                </div>
-                <button type="button" onClick={toggleEditing} className="mt-2 text-xs text-cyan-300 hover:underline">
-                  {editing ? 'Save amounts' : 'Edit amounts'}
-                </button>
-              </fieldset>
-              <button className="flex items-center justify-center gap-2 rounded-md bg-emerald-400 py-2.5 font-semibold text-black hover:bg-emerald-300 sm:col-span-2">
-                <Rocket className="h-4 w-4" /> Connect Wallet & Launch
-              </button>
-              {notice && <p role="status" className="text-sm text-cyan-300 sm:col-span-2">{notice}</p>}
-            </form>
-          </Panel>
-        </div>
-
-        <div hidden={tab !== 'treasury'}>
-        <Panel id="treasury" title="Treasury" aside={`${usd(fees)} total inflow`}>
-          <div className="p-4">
-            <div className="flex h-4 overflow-hidden rounded">
-              {SPLIT.map((s) => <div key={s.label} className={s.bar} style={{ width: `${s.pct}%` }} />)}
-            </div>
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              {SPLIT.map((s) => (
-                <div key={s.label}>
-                  <p className="text-sm text-zinc-500">{s.pct}% {s.label}</p>
-                  <p className={`font-mono text-2xl tabular-nums ${s.text}`}>{usd((fees * s.pct) / 100)}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </Panel>
-
-        </div>
-
-        <div hidden={tab !== 'ledger'}>
-        <div className="grid gap-6 lg:grid-cols-2">
+      <main id="top">
+        <h1>Smart-money Solana launchpad</h1>
+        {dataError && <p role="alert" className="down">{dataError}</p>}
+        <div className="grid stats">
           {[
-            { id: 'sol', title: 'SOL Distributions', rows: SOL_LOG, color: 'text-emerald-400' },
-            { id: 'drops', title: 'Smart-Money Token Airdrops', rows: DROP_LOG, color: 'text-cyan-300' },
-          ].map((log) => (
-            <Panel key={log.id} id={log.id} title={log.title} aside="Recent payouts">
-              <Table head={['Time (UTC)', 'Amount', 'Recipients', 'Tx']}>
-                {log.rows.map(([time, amount, to, tx]) => (
-                  <tr key={tx}>
-                    <td className="px-4 py-3 text-zinc-500">{time}</td>
-                    <td className={`px-4 py-3 ${log.color}`}>{amount}</td>
-                    <td className="px-4 py-3">{to}</td>
-                    <td className="px-4 py-3 text-zinc-500">
-                      <span className="flex items-center gap-1">{tx} <ExternalLink className="h-3 w-3" /></span>
-                    </td>
-                  </tr>
-                ))}
-              </Table>
-            </Panel>
+            ["Total Paid Out", usd(blueChipUsd + airdropUsd), `${num(paidSol)} SOL`],
+            ["35% SOL Blue-Chip Distributed", usd(blueChipUsd), ""],
+            ["50% Smart-Money Airdrops", usd(airdropUsd), ""],
+            ["Tracked Pro Wallets", num(data.wallets.length), "Active"],
+          ].map(([label, value, sub]) => (
+            <div className="panel" key={label}><span className="muted">{label}</span><strong>{value}</strong><span>{sub}</span></div>
           ))}
         </div>
-        </div>
+
+        <section id="alpha-feed">
+          <h2>Live Smart-Money Signal Feed</h2>
+          <Table
+            head={["Token", "Age", "Wallet entries", "Win rates", "Entry mcap", "Auto-buy"]}
+            empty="No signals yet. New entries appear here when the feed is connected."
+            rows={data.signals.map((s) => [
+              <span key="t"><a href={`https://solscan.io/token/${s.mint}`} target="_blank" rel="noreferrer">${s.ticker}</a> <span className="muted">{s.name}</span></span>,
+              age(s.created_at),
+              <span key="e"><meter min={0} max={3} value={s.entries} /> {s.entries}/3</span>,
+              (s.win_rates ?? []).map((w) => `${w}%`).join(", "),
+              usd(Number(s.entry_mcap_usd ?? 0)),
+              s.status,
+            ])}
+          />
+        </section>
+
+        <section id="smart-wallets">
+          <h2>Smart Wallets Leaderboard</h2>
+          <p className="muted">Top 5 of {data.wallets.length} tracked wallets</p>
+          <Table
+            head={["Rank", "Wallet", "Win rate", "Trades", "Realized PnL"]}
+            empty="Wallet rankings have not loaded yet."
+            rows={data.wallets.slice(0, 5).map((w, i) => [
+              i + 1, account(w.address), `${w.win_rate}%`, w.trades,
+              <span key="p" className={Number(w.pnl_sol) >= 0 ? "up" : "down"}>{num(Number(w.pnl_sol))} SOL</span>,
+            ])}
+          />
+        </section>
+
+        <section id="launch">
+          <h2>Launch on RelayPad</h2>
+          <form className="panel" onSubmit={onLaunch}>
+            <label>Token name<input name="name" maxLength={32} required /></label>
+            <label>Ticker<input name="symbol" maxLength={10} required /></label>
+            <label>Description<textarea name="description" rows={3} /></label>
+            <label>X / Tweet Link (optional)<input name="twitter" type="url" placeholder="https://x.com/..." pattern="https://(www\.)?(x|twitter)\.com/.+" title="An x.com or twitter.com link starting with https://" /></label>
+            <label>Image (PNG, JPG or GIF, under 4 MB)<input name="image" type="file" accept="image/png,image/jpeg,image/gif" required /></label>
+            <fieldset>
+              <legend>Dev buy (SOL)</legend>
+              {PRESETS.map((p) => (
+                <button type="button" key={p} aria-pressed={devBuy === p} onClick={() => setDevBuy(p)}>{p || "None"}</button>
+              ))}
+            </fieldset>
+            <button className="primary" disabled={busy || !publicKey || !signTransaction}>
+              {busy ? status || "Launching" : publicKey ? "Launch token" : "Connect wallet to launch"}
+            </button>
+            {error && <p role="alert" className="down">{error}</p>}
+            {result && (
+              <p role="status">
+                {result.confirmed ? "Token launched." : "Sent but not confirmed. Check before retrying."} Transaction {tx(result.signature)}
+                <br />Mint: {result.mint}
+              </p>
+            )}
+          </form>
+        </section>
+
+        <section id="treasury">
+          <h2>Treasury Breakdown</h2>
+          <div className="grid">
+            {[["15%", "Team"], ["35%", "Liquid SOL Blue-Chips"], ["50%", "Smart-Money Airdrops"]].map(([pct, label]) => (
+              <div className="panel" key={label}><strong>{pct}</strong><span>{label}</span></div>
+            ))}
+          </div>
+        </section>
+
+        <section id="payout-ledger" className="grid ledgers">
+          <div>
+            <h2>SOL Distributions</h2>
+            <Table head={["Time", "Wallet", "SOL", "Tx"]} empty="No SOL distributions yet."
+              rows={data.solPayouts.slice(0, 50).map((p) => [when(p.created_at), account(p.wallet), num(Number(p.sol)), tx(p.signature)])} />
+          </div>
+          <div>
+            <h2>Smart-Money Token Airdrops</h2>
+            <Table head={["Time", "Wallet", "Token", "Amount", "Tx"]} empty="No airdrops yet."
+              rows={data.airdrops.slice(0, 50).map((a) => [when(a.created_at), account(a.wallet), a.token, num(Number(a.amount)), tx(a.signature)])} />
+          </div>
+        </section>
       </main>
     </div>
   );
 }
+
+const CSS = `
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&display=swap");
+html{scroll-behavior:smooth}
+body{margin:0;background:#090c12}
+.rp{color-scheme:dark;min-height:100vh;background:#090c12;color:#dce3ee;font:14px/1.5 "IBM Plex Mono",ui-monospace,monospace}
+.rp a{color:#14f195;text-decoration:none}
+.rp main{max-width:1200px;margin:0 auto;padding:24px 16px}
+.rp h1{font-size:28px}.rp h2{font-size:18px;margin:0 0 12px}
+.rp section{margin-top:40px;scroll-margin-top:90px}
+.ticker{overflow:hidden;white-space:nowrap;border-bottom:1px solid #222a3a;padding:6px 0}
+.ticker>div{display:inline-flex;animation:roll 30s linear infinite}
+.ticker b{font-weight:400;margin-right:48px;color:#14f195}
+@keyframes roll{to{transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){.ticker>div{animation:none}html{scroll-behavior:auto}}
+.rp nav{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:12px 16px;background:#090c12;border-bottom:1px solid #222a3a}
+.rp nav ul{display:flex;flex-wrap:wrap;gap:16px;list-style:none;margin:0;padding:0}
+.logo{font-weight:600;font-size:18px}.logo i{display:inline-block;width:12px;height:12px;margin-right:8px;background:linear-gradient(135deg,#9945ff,#14f195)}
+.logo em{font-style:normal;color:#8d99ae}
+.rp .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.rp .ledgers{grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
+.panel{background:#111722;border:1px solid #222a3a;border-radius:6px;padding:16px;display:flex;flex-direction:column;gap:6px}
+.panel strong{font-size:30px}
+.muted{color:#8d99ae}.up{color:#14f195}.down{color:#ff6b81}
+.scroll{overflow-x:auto;border:1px solid #222a3a;border-radius:6px;background:#111722}
+.rp table{width:100%;border-collapse:collapse;white-space:nowrap}
+.rp th,.rp td{text-align:left;padding:10px 12px;border-bottom:1px solid #222a3a}
+.rp th{color:#8d99ae;font-weight:400}
+.rp form{max-width:640px;gap:14px;overflow-wrap:anywhere}
+.rp label{display:grid;gap:4px}
+.rp input,.rp textarea{font:inherit;color:inherit;background:#090c12;border:1px solid #2d374b;border-radius:4px;padding:10px}
+.rp fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px}
+.rp fieldset button,.rp .primary{font:inherit;color:inherit;background:#090c12;border:1px solid #2d374b;border-radius:4px;padding:8px 14px;cursor:pointer}
+.rp fieldset button[aria-pressed="true"]{border-color:#14f195;color:#14f195}
+.rp .primary{background:#14f195;color:#06110c;border:0;font-weight:600}
+.rp .primary:disabled{opacity:.45;cursor:not-allowed}
+.rp :focus-visible{outline:2px solid #9945ff;outline-offset:2px}
+`;
